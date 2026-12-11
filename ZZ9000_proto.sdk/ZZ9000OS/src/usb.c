@@ -49,6 +49,11 @@ static void zz_usb_record_boot_vbus_cycle(
 			  cycle->on_portsc, 0);
 }
 
+static void zz_usb_record_boot_probe(uint16_t step, uint32_t value)
+{
+	zzusb_diag_record(16, step, 0, 0, 0, 0, 0, 0, 0, value, 0);
+}
+
 /*
  * https://www.cypress.com/file/134171/download
  * https://elixir.bootlin.com/u-boot/latest/source/common/usb_storage.c#L653
@@ -78,9 +83,13 @@ static int zz_usb_host_init_mode(int scan_bus) {
 	if (!scan_bus && !usb_host_initialized) {
 		struct ehci_zynq_vbus_cycle cycle;
 
+		ehci_zynq_boot_probe_pre(&_zynq_ehci.ehcictrl,
+					 zz_usb_record_boot_probe);
 		ehci_zynq_cycle_vbus_if_disconnected(&_zynq_ehci.ehcictrl,
 						     &cycle);
 		zz_usb_record_boot_vbus_cycle(&cycle);
+		ehci_zynq_boot_probe_post(&_zynq_ehci.ehcictrl,
+					  zz_usb_record_boot_probe);
 	}
 	printf("[USB] initialized%s!\n", scan_bus ? "" : " (proxy-only)");
 	usb_host_initialized = 1;

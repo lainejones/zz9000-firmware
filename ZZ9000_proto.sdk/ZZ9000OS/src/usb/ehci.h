@@ -292,6 +292,10 @@ struct ehci_zynq_vbus_cycle {
  */
 int ehci_zynq_cycle_vbus_if_disconnected(
 		struct ehci_ctrl *ctrl, struct ehci_zynq_vbus_cycle *cycle);
+void ehci_zynq_boot_probe_pre(struct ehci_ctrl *ctrl,
+			      void (*rec)(uint16_t step, uint32_t value));
+void ehci_zynq_boot_probe_post(struct ehci_ctrl *ctrl,
+			       void (*rec)(uint16_t step, uint32_t value));
 
 /*
  * Runtime ULPI XCVR-select switch for the Zynq PS USB ChipIdea

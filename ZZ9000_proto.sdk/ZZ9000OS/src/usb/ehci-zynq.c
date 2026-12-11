@@ -217,6 +217,90 @@ int ehci_zynq_cycle_vbus_if_disconnected(
 }
 
 /*
+ * DIAGNOSTIC BUILD ONLY (zz9000-firmware#194): record what the PHY and the
+ * controller see at cold boot, then try candidate remedies in order and
+ * record PORTSC after each one.  rec(step, value) stores one event.
+ */
+static uint32_t ehci_zynq_ulpi_snapshot(struct ulpi_viewport *vp)
+{
+	struct ulpi_regs *ulpi = (struct ulpi_regs *)0;
+	uint32_t fc = ulpi_read(vp, &ulpi->function_ctrl) & 0xff;
+	uint32_t otg = ulpi_read(vp, &ulpi->otg_ctrl) & 0xff;
+	uint32_t ints = ulpi_read(vp, &ulpi->usb_int_status) & 0xff;
+	uint32_t dbg = ulpi_read(vp, &ulpi->debug) & 0xff;
+
+	return (fc << 24) | (otg << 16) | (ints << 8) | dbg;
+}
+
+void ehci_zynq_boot_probe_pre(struct ehci_ctrl *ctrl,
+			      void (*rec)(uint16_t step, uint32_t value))
+{
+	struct usb_ehci *ehci = (struct usb_ehci *)USB_BASE_ADDR;
+	struct ulpi_viewport vp;
+
+	vp.viewport_addr = (u32)&ehci->ulpi_viewpoint;
+	vp.port_num = 0;
+	rec(1, ehci_readl(&ctrl->hccr->cr_hcsparams));
+	rec(2, ehci_zynq_ulpi_snapshot(&vp));
+	rec(3, in_le32(&ehci->otgsc));
+}
+
+void ehci_zynq_boot_probe_post(struct ehci_ctrl *ctrl,
+			       void (*rec)(uint16_t step, uint32_t value))
+{
+	struct usb_ehci *ehci = (struct usb_ehci *)USB_BASE_ADDR;
+	struct ulpi_viewport vp;
+	struct ulpi_regs *ulpi = (struct ulpi_regs *)0;
+	uint32_t reg;
+
+	vp.viewport_addr = (u32)&ehci->ulpi_viewpoint;
+	vp.port_num = 0;
+	rec(4, ehci_zynq_ulpi_snapshot(&vp));
+	reg = ehci_readl(&ctrl->hcor->or_portsc[0]);
+	if (reg & EHCI_PS_CS)
+		return;
+
+	/* Remedy A: port power bit. */
+	reg &= ~EHCI_PS_CLEAR;
+	reg |= EHCI_PS_PP;
+	ehci_writel(&ctrl->hcor->or_portsc[0], reg);
+	usleep(100000);
+	reg = ehci_readl(&ctrl->hcor->or_portsc[0]);
+	rec(5, reg);
+	rec(6, ehci_zynq_ulpi_snapshot(&vp));
+	if (reg & EHCI_PS_CS)
+		return;
+
+	/* Remedy B: full-speed transceiver with its termination. */
+	ulpi_write(&vp, &ulpi->function_ctrl,
+		   ULPI_FC_FULL_SPEED | ULPI_FC_TERMSELECT |
+		   ULPI_FC_OPMODE_NORMAL | ULPI_FC_SUSPENDM);
+	usleep(100000);
+	reg = ehci_readl(&ctrl->hcor->or_portsc[0]);
+	rec(7, reg);
+	rec(8, ehci_zynq_ulpi_snapshot(&vp));
+	if (reg & EHCI_PS_CS)
+		return;
+	ulpi_write(&vp, &ulpi->function_ctrl,
+		   ULPI_FC_HIGH_SPEED | ULPI_FC_OPMODE_NORMAL |
+		   ULPI_FC_SUSPENDM);
+
+	/* Remedy C: one second without VBUS, discharged. */
+	ulpi_write(&vp, &ulpi->otg_ctrl_clear,
+		   ULPI_OTG_DRVVBUS | ULPI_OTG_DRVVBUS_EXT);
+	ulpi_write(&vp, &ulpi->otg_ctrl_set, ULPI_OTG_DISCHRGVBUS);
+	usleep(1000000);
+	rec(9, ehci_zynq_ulpi_snapshot(&vp));
+	ulpi_write(&vp, &ulpi->otg_ctrl_clear, ULPI_OTG_DISCHRGVBUS);
+	ulpi_write(&vp, &ulpi->otg_ctrl_set,
+		   ULPI_OTG_DRVVBUS | ULPI_OTG_DRVVBUS_EXT);
+	usleep(200000);
+	reg = ehci_readl(&ctrl->hcor->or_portsc[0]);
+	rec(10, reg);
+	rec(11, ehci_zynq_ulpi_snapshot(&vp));
+}
+
+/*
  * Runtime ULPI transceiver-select switch. The reset handler first
  * uses FS4LS while asserting root-port reset for FS/LS devices, then
  * selects the actual post-reset wire speed before the first packet.
